@@ -51,7 +51,7 @@ The deliverable is a complete web-based literacy platform featuring learning mod
 
 ## 🎨 System Architecture
 
-![System Architecture Diagram](https://mermaid.ink/img/eyJjb2RlIjoiZ3JhcGggVEJcbiAgICBzdWJncmFwaCBDbGllbnRfQXBwbGljYXRpb25cbiAgICAgICAgVUlbVXNlciBJbnRlcmZhY2VdXG4gICAgICAgIEF1ZGlvW1dlYiBTcGVlY2ggQVBJXVxuICAgICAgICBDYW52YXNbSGFuZHdyaXRpbmcgRXZhbHVhdG9yXVxuICAgICAgICBTdGF0ZVtMb2NhbCBDYWNoZV1cbiAgICBlbmRcblxuICAgIHN1YmdyYXBoIEV4dGVybmFsX0FJX0xheWVyXG4gICAgICAgIE9SW09wZW5Sb3V0ZXIgTWlzdHJhbF1cbiAgICAgICAgR2VtaW5pW0dlbWluaSBBUEldXG4gICAgICAgIEdyb3FbR3JvcSBBUEldXG4gICAgZW5kXG5cbiAgICBzdWJncmFwaCBCYWNrZW5kX1NlcnZpY2VzXG4gICAgICAgIEF1dGhbU3VwYWJhc2UgQXV0aF1cbiAgICAgICAgUHJvZmlsZXNbKFByb2ZpbGVzIFRhYmxlKV1cbiAgICAgICAgV29yZHNbKFdvcmQgb2YgRGF5IFRhYmxlKV1cbiAgICAgICAgUkxTW1NlY3VyaXR5IEVuZ2luZV1cbiAgICBlbmRcblxuICAgIFVJIC0tPnxTcGVlY2ggQXVkaW98IEF1ZGlvXG4gICAgVUkgLS0+fFBvaW50ZXIgRGF0YXwgQ2FudmFzXG4gICAgVUkgLS0+fE11dGF0ZSBQcm9maWxlfCBSTFNcbiAgICBSTFMgLS0+fEF1dGggQWNjZXNzfCBQcm9maWxlc1xuICAgIFJMUyAtLT58UmVhZCBWb2NhYnwgV29yZHNcbiAgICBVSSAtLT58UHJpbWFyeXwgT1JcbiAgICBPUiAtLT58RmFsbGJhY2t8IEdlbWluaVxuICAgIEdlbWluaSAtLT58QmFja3VwfCBHcm9xXG4gICAgUHJvZmlsZXMgLS4tPnxTdGF0ZSBTeW5jfCBTdGF0ZSIsIm1lcm1haWQiOnsidGhlbWUiOiJkZWZhdWx0In19)
+![System Architecture Diagram](/Preview%20Images/Architecture.png)
 
 ### User Flow Chart
 ```text
@@ -198,8 +198,8 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Public profiles viewable by all." ON public.profiles FOR SELECT USING (true);
-CREATE POLICY "Users update own profile." ON public.profiles FOR UPDATE USING (auth.uid() = id OR auth.jwt() ->> 'email' = 'admin@gmail.com');
-CREATE POLICY "Users delete own profile." ON public.profiles FOR DELETE USING (auth.uid() = id OR auth.jwt() ->> 'email' = 'admin@gmail.com');
+CREATE POLICY "Users update own profile." ON public.profiles FOR UPDATE USING (auth.uid() = id OR auth.jwt() -> 'app_metadata' ->> 'role' = 'admin');
+CREATE POLICY "Users delete own profile." ON public.profiles FOR DELETE USING (auth.uid() = id OR auth.jwt() -> 'app_metadata' ->> 'role' = 'admin');
 
 -- 2. Word of the Day Table
 CREATE TABLE IF NOT EXISTS public.word_of_day (
@@ -326,6 +326,6 @@ LISA provides a native-app-like experience, even on unreliable networks:
 ## ⚡ Technical Innovations
 
 * **High-Availability AI Failover Stack**: Utilizes a tiered fallback architecture (`OpenRouter` ➔ `Gemini` ➔ `Groq`) to guarantee lesson generation works even under strict API rate-limits.
-* **Granular Postgres Security**: Implements `auth.jwt() ->> 'email' = 'admin@gmail.com'` RLS policies to securely manage platform privileges directly from the client without an intermediary backend server.
+* **Granular Postgres Security**: Implements `auth.jwt() -> 'app_metadata' ->> 'role' = 'admin'` RLS policies to securely manage platform privileges directly from the client without an intermediary backend server.
 * **Zero-Latency Canvas Analysis**: Avoids expensive OCR API calls by mathematically evaluating handwriting strokes via pixel-density algorithms directly in the browser memory.
 * **Native Speech Mechanics**: Wraps the OS-level Web Speech APIs to process heavy audio processing locally on the client's hardware.
