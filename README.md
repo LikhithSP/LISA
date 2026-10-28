@@ -9,11 +9,11 @@
 
 ## Previews
 
-![Assessment Questions](/1.png)
-![User Dashboard](/2.png)
-![Learn Page](/3.png)
-![Practice Question](/4.png)
-![Practice Question](/5.png)
+![Assessment Questions](/Preview%20Images/assessment-questions.png)
+![User Dashboard](/Preview%20Images/user-dashboard.png)
+![Learn Page](/Preview%20Images/learn-page.png)
+![Practice Question](/Preview%20Images/practice-question.png)
+![Practice Activity](/Preview%20Images/practice-activity.png)
 
 
 ---
