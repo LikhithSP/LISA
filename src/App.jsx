@@ -6,6 +6,7 @@ import {
   SKILL_CATEGORIES, CURRICULUM_SECTIONS, PROFICIENCY_LEVELS, lessonsData, getLCSLength, computeAdaptiveDiagnosedLevel, getQuestionsForBlock
 } from "./curriculumData";
 import { generateLessonContent, fetchWordOfDay, generatePracticeContent, translateTextContent, translateMCQContent } from "./geminiClient";
+import { evaluateDrawingAccuracy, cleanWord, getLCSMask } from "./evaluators";
 import enJson from "./locales/en.json";
 import hiJson from "./locales/hi.json";
 import knJson from "./locales/kn.json";
@@ -605,44 +606,6 @@ const drawTracingGuide = (canvas, item) => {
   ctx.restore();
   // Tag canvas so ref callback knows guide is already drawn
   canvas._guideDrwn = text;
-};
-
-// Improved tracing accuracy: counts user ink coverage relative to expected strokes
-const evaluateDrawingAccuracy = (userCanvas, targetText) => {
-  if (!userCanvas || !targetText) return 0;
-
-  const userCtx = userCanvas.getContext("2d");
-  const userData = userCtx.getImageData(0, 0, userCanvas.width, userCanvas.height).data;
-
-  let userPixels = 0;
-  const totalPixels = userCanvas.width * userCanvas.height;
-
-  for (let i = 0; i < userData.length; i += 4) {
-    if (userData[i + 3] > 80) userPixels++;
-  }
-
-  // Estimate expected ink coverage based on text length
-  // A single letter needs ~3-6% of canvas inked; a longer word needs proportionally more
-  const charCount = [...targetText].length;
-  const minExpectedCoverage = Math.min(0.03 + charCount * 0.012, 0.18);
-  const maxExpectedCoverage = Math.min(0.08 + charCount * 0.025, 0.45);
-
-  const userCoverage = userPixels / totalPixels;
-
-  if (userCoverage < minExpectedCoverage * 0.25) return 0; // basically nothing drawn
-
-  // Score based on how close user coverage is to expected range
-  let score;
-  if (userCoverage >= minExpectedCoverage && userCoverage <= maxExpectedCoverage) {
-    score = 100;
-  } else if (userCoverage < minExpectedCoverage) {
-    score = Math.round((userCoverage / minExpectedCoverage) * 100);
-  } else {
-    // Over-inked — still give a good score but not perfect
-    score = Math.max(60, Math.round(100 - ((userCoverage - maxExpectedCoverage) / maxExpectedCoverage) * 40));
-  }
-
-  return Math.min(100, score);
 };
 
 const DashboardIcon = ({ className, style }) => (
@@ -9086,41 +9049,6 @@ function App() {
       recognitionRef.current.stop();
     }
     setIsListening(false);
-  };
-
-  // String cleaning helper
-  const cleanWord = (w) => {
-    return w.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "").toLowerCase().trim();
-  };
-
-  // Helper to trace LCS alignment for word-order highlights
-  const getLCSMask = (targetWords, spokenWords) => {
-    const m = targetWords.length;
-    const n = spokenWords.length;
-    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-    for (let i = 1; i <= m; i++) {
-      for (let j = 1; j <= n; j++) {
-        if (targetWords[i - 1] === spokenWords[j - 1]) {
-          dp[i][j] = dp[i - 1][j - 1] + 1;
-        } else {
-          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
-        }
-      }
-    }
-    const mask = new Array(m).fill(false);
-    let i = m, j = n;
-    while (i > 0 && j > 0) {
-      if (targetWords[i - 1] === spokenWords[j - 1]) {
-        mask[i - 1] = true;
-        i--;
-        j--;
-      } else if (dp[i - 1][j] >= dp[i][j - 1]) {
-        i--;
-      } else {
-        j--;
-      }
-    }
-    return mask;
   };
 
   const evaluateSpeechText = (transcript, targetText) => {
