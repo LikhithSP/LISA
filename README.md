@@ -28,9 +28,12 @@
 
 - [Overview](#-overview)
 - [System Architecture](#-system-architecture)
+- [API Endpoints & App Flow](#-api-endpoints--app-flow)
 - [Component Deep-Dive](#-component-deep-dive)
 - [Local Development Setup](#-local-development-setup)
 - [Database Setup (Supabase)](#-database-setup-supabase)
+- [Testing & Verification](#-testing--verification)
+- [Performance & Latency Benchmarks](#-performance--latency-benchmarks)
 - [Deployment Guide (Vercel)](#-deployment-guide-vercel)
 - [Progressive Web App (PWA)](#-progressive-web-app-pwa)
 - [Technical Innovations](#-technical-innovations)
@@ -58,22 +61,44 @@ The deliverable is a complete web-based literacy platform featuring learning mod
 
 ### User Flow Chart
 ```text
- Learner Registration
+ Learner Registration (Supabase Auth + handle_new_user trigger)
           ↓
-  Initial Assessment
+  Initial Diagnostic (16 items: 10 Adaptive MCQs + 3 Reading + 3 Dictation)
           ↓
-   Skill Evaluation
+   Skill & Level Scoring (8-skill scoring 0–100 + 12-level classification)
           ↓
-Personalized Learning Plan
+ Personalized Learning Path (12 curriculum sections prioritized by weak skills)
           ↓
-  Learning Activities
+  AI Lessons & Practice (OpenRouter → Gemini → Groq failover + local cache)
           ↓
-   Voice Assessment
+   Voice & Canvas Evaluation (Web Speech LCS alignment + HTML5 pixel density)
           ↓
-   Progress Tracking
+    Progress & Gamification (Supabase profiles sync, XP shop, quests, leaderboard)
           ↓
-  Performance Reports
+  Analytics & Push Reminders (AnalyticsReport + POST /api/send-notification)
 ```
+
+---
+
+## 🔌 API Endpoints & App Flow
+
+### 1. Serverless & External HTTP Endpoints
+| Layer | Endpoint / Target | Purpose |
+| :--- | :--- | :--- |
+| **Serverless API** (`api/send-notification.js`) | `POST /api/send-notification` | Sends VAPID Web Push notifications via `web-push` (`200`, `400`, `405`, `410`, `500`). |
+| **AI Primary** (`src/geminiClient.js`) | `POST https://openrouter.ai/api/v1/chat/completions` | Primary LLM generation & translation (`openrouter/free`). |
+| **AI Fallback** (`src/geminiClient.js`) | `POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | Secondary failover (`gemini-2.0-flash`). |
+| **AI Backup** (`src/geminiClient.js`) | `POST https://api.groq.com/openai/v1/chat/completions` | Tertiary failover (`openai/gpt-oss-120b`). |
+
+### 2. Supabase Auth, Database & Storage Workflows
+- **Authentication** (`src/App.jsx`, `src/supabaseClient.js`): `signUp`, `signInWithPassword`, `resetPasswordForEmail`, `updateUser`, `signOut`, `getSession`, and `onAuthStateChange`.
+- **PostgreSQL Tables (`4` tables with RLS)**: `public.profiles` (auto-created via `handle_new_user`), `public.word_of_day`, `public.user_feedback`, and `public.announcements`.
+- **Storage**: `avatars` bucket (`upload`, `getPublicUrl`) for profile pictures.
+
+### 3. Client-Side Evaluation Pipelines
+- **Handwriting (`src/evaluators.js`)**: `evaluateDrawingAccuracy` inspects HTML5 Canvas `getImageData` pixel alpha (`alpha > 80`) coverage in browser memory without external OCR API calls.
+- **Reading & Speech (`src/evaluators.js`, `src/App.jsx`)**: Browser `SpeechRecognition` (`en-US`, `hi-IN`, `kn-IN`, `te-IN`, `ta-IN`) aligned via Longest Common Subsequence (`getLCSMask`, `evaluateSpeechMatch`), paired with `ResponsiveVoice` and `window.speechSynthesis` TTS.
+
 ---
 
 ## 🧩 Component Deep-Dive
@@ -232,6 +257,49 @@ ALTER TABLE public.announcements ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Public view announcements" ON public.announcements FOR SELECT USING (true);
 CREATE POLICY "Admin manage announcements" ON public.announcements FOR ALL USING (true);
 ```
+
+---
+
+## 🧪 Testing & Verification
+
+Run the automated test suite (`node:test`) and production build:
+
+```bash
+npm test
+npm run build
+```
+
+- **Automated Tests (`15/15` passing in `~207 ms`)**:
+  - `tests/curriculum.test.mjs` (`6` tests): `12` curriculum sections, `getLCSLength`, `16`-item adaptive assessment across `5` languages and `4` age groups, `computeAdaptiveDiagnosedLevel`, `computeSkillScores`, and learning path prioritization.
+  - `tests/evaluators.test.mjs` (`3` tests): `evaluateDrawingAccuracy` (empty, under-inked, ideal, over-inked canvases), `cleanWord`, and `getLCSMask` / `evaluateSpeechMatch`.
+  - `tests/geminiClient.test.mjs` (`3` tests): `8`-step and `12`-step lesson generation across `5` languages, fallback `fetchWordOfDay` / `generatePracticeContent`, and mocked `OpenRouter → Gemini → Groq` failover + `localStorage` caching.
+  - `tests/apiAndLocales.test.mjs` (`3` tests): `/api/send-notification` status codes (`405`, `400`, `500`, `200`, `410`) and translation key parity across `en.json`, `hi.json`, `kn.json`, `ta.json`, and `te.json`.
+- **Production Bundle**: Verified via `vite build` (`1,848` modules transformed).
+
+---
+
+## 📊 Performance & Latency Benchmarks
+
+Measured locally and against live endpoints using `node scripts/benchmark.mjs --live`:
+
+### Local Processing Latency
+| Operation | Runs | Min (ms) | Avg (ms) | p95 (ms) | Max (ms) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Adaptive Assessment Generation (`getRandomAssessment`) | 1,000 | 0.016 | 0.050 | 0.102 | 1.905 |
+| Adaptive Level & 8-Skill Scoring | 1,000 | 0.018 | 0.046 | 0.100 | 3.021 |
+| Canvas Handwriting Evaluation (`400x200`) | 500 | 0.088 | 0.121 | 0.201 | 2.480 |
+| Canvas Handwriting Evaluation (`600x300`) | 500 | 0.198 | 0.315 | 0.504 | 0.611 |
+| Speech LCS Word Alignment (`evaluateSpeechMatch`) | 1,000 | 0.007 | 0.016 | 0.030 | 0.602 |
+| Notification Validation (`/api/send-notification`) | 500 | 0.001 | 0.003 | 0.004 | 0.714 |
+
+### Live External API Round-Trip Latency (`3` runs per endpoint)
+| Endpoint | Min (ms) | Avg (ms) | p95 (ms) | Max (ms) | HTTP Status |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **Groq** (`openai/gpt-oss-120b`) | 468.846 | 518.848 | 555.999 | 555.999 | `200` |
+| **Supabase REST** (`/rest/v1/word_of_day`) | 274.681 | 615.349 | 818.399 | 818.399 | `200` |
+| **Supabase Auth Health** (`/auth/v1/health`) | 755.033 | 921.238 | 1101.038 | 1101.038 | `200` |
+| **OpenRouter** (`openrouter/free`) | 480.638 | 1159.539 | 1638.019 | 1638.019 | `200` |
+| **Gemini** (`gemini-2.0-flash`) | 115.534 | 163.403 | 207.496 | 207.496 | `404` *(fails over to Groq)* |
 
 ---
 
