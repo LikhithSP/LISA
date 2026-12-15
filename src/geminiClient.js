@@ -2,28 +2,33 @@
 
 // ─── API Configuration ───────────────────────────────────────────────────────
 // Always prefer OpenRouter for reliability; fall back to Gemini, then Groq.
-const OPENROUTER_KEY = import.meta.env.VITE_OPENROUTER_API_KEY;
-const GEMINI_KEY     = import.meta.env.VITE_GEMINI_API_KEY;
-const GROQ_KEY       = import.meta.env.VITE_GROQ_API_KEY;
+const getEnv = (viteVal, key) => viteVal || (typeof process !== "undefined" ? process.env?.[key] : undefined);
+const getStorage = () => (typeof localStorage !== "undefined" ? localStorage : null);
+
+const getPrimaryKey  = () => getEnv(import.meta.env && import.meta.env.VITE_OPENROUTER_API_KEY, "VITE_OPENROUTER_API_KEY");
+const getFallbackKey = () => getEnv(import.meta.env && import.meta.env.VITE_GEMINI_API_KEY, "VITE_GEMINI_API_KEY");
+const getGroqKey     = () => getEnv(import.meta.env && import.meta.env.VITE_GROQ_API_KEY, "VITE_GROQ_API_KEY");
 
 const PRIMARY_URL    = "https://openrouter.ai/api/v1/chat/completions";
 const FALLBACK_URL   = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const GROQ_URL       = "https://api.groq.com/openai/v1/chat/completions";
 
-const PRIMARY_KEY    = OPENROUTER_KEY;
-const FALLBACK_KEY   = GEMINI_KEY;
-
 // Use a capable free instruction model on OpenRouter
-const PRIMARY_MODEL  = import.meta.env.VITE_OPENROUTER_MODEL || "mistralai/mistral-7b-instruct:free";
-const FALLBACK_MODEL = import.meta.env.VITE_GEMINI_MODEL     || "gemini-2.0-flash";
-const GROQ_MODEL     = import.meta.env.VITE_GROQ_MODEL       || "groq/compound";
+const PRIMARY_MODEL  = getEnv(import.meta.env && import.meta.env.VITE_OPENROUTER_MODEL, "VITE_OPENROUTER_MODEL") || "mistralai/mistral-7b-instruct:free";
+const FALLBACK_MODEL = getEnv(import.meta.env && import.meta.env.VITE_GEMINI_MODEL, "VITE_GEMINI_MODEL")         || "gemini-2.0-flash";
+const GROQ_MODEL     = getEnv(import.meta.env && import.meta.env.VITE_GROQ_MODEL, "VITE_GROQ_MODEL")             || "groq/compound";
 
 // API Fetch Helper with Fallbacks
 const fetchAI = async (prompt, maxTokens = 4096) => {
-  if (localStorage.getItem("lisa_ai_enabled") === "false") {
+  const storage = getStorage();
+  if (storage?.getItem("lisa_ai_enabled") === "false") {
     console.log("AI is disabled in dev control. Skipping fetchAI call.");
     return null;
   }
+  const PRIMARY_KEY = getPrimaryKey();
+  const FALLBACK_KEY = getFallbackKey();
+  const GROQ_KEY = getGroqKey();
+
   if (PRIMARY_KEY) {
     try {
       console.log("Calling OpenRouter API...");
@@ -1228,7 +1233,7 @@ export const fetchWordOfDay = async (language = "English", context = {}, useFall
     const todayStr = new Date().toLocaleDateString("en-CA");
     const contextKey = `l${level ?? "na"}_a${age ?? "na"}_e${(education || "na").toString().replace(/[^a-z0-9]/gi, "").slice(0, 20)}`;
     const cacheKey = `lisa_word_of_day_${language}_${contextKey}_${todayStr}`;
-    const cached = localStorage.getItem(cacheKey);
+    const cached = getStorage()?.getItem(cacheKey);
     if (cached) {
       try {
         const parsedCached = JSON.parse(cached);
@@ -1259,7 +1264,7 @@ export const fetchWordOfDay = async (language = "English", context = {}, useFall
     }
 
     try {
-      localStorage.setItem(cacheKey, JSON.stringify(parsed));
+      getStorage()?.setItem(cacheKey, JSON.stringify(parsed));
     } catch (e) {
       console.warn("Could not save word of the day to localStorage:", e);
     }
@@ -2545,11 +2550,12 @@ const getHash = (str) => {
 
 export const translateTextContent = async (text, targetLanguage) => {
   if (!targetLanguage || targetLanguage === "English") return text;
-  if (localStorage.getItem("lisa_ai_enabled") === "false") return text;
+  const storage = getStorage();
+  if (storage?.getItem("lisa_ai_enabled") === "false") return text;
   
   const cacheKey = `lisa_trans_${targetLanguage}_${getHash(text)}`;
   try {
-    const cached = localStorage.getItem(cacheKey);
+    const cached = storage?.getItem(cacheKey);
     if (cached) return cached;
   } catch (e) {
     console.warn("Could not read translation cache:", e);
@@ -2571,7 +2577,7 @@ Input:
     const translated = parsed?.translatedText || text;
 
     try {
-      localStorage.setItem(cacheKey, translated);
+      storage?.setItem(cacheKey, translated);
     } catch (e) {
       console.warn("Could not save to translation cache:", e);
     }
@@ -2587,14 +2593,15 @@ export const translateMCQContent = async (questionText, optionsArray, targetLang
   if (!targetLanguage || targetLanguage === "English") {
     return { question: questionText, options: optionsArray };
   }
-  if (localStorage.getItem("lisa_ai_enabled") === "false") {
+  const storage = getStorage();
+  if (storage?.getItem("lisa_ai_enabled") === "false") {
     return { question: questionText, options: optionsArray };
   }
 
   const payloadStr = JSON.stringify({ questionText, optionsArray });
   const cacheKey = `lisa_trans_${targetLanguage}_${getHash(payloadStr)}`;
   try {
-    const cached = localStorage.getItem(cacheKey);
+    const cached = storage?.getItem(cacheKey);
     if (cached) return JSON.parse(cached);
   } catch (e) {
     console.warn("Could not read translation cache:", e);
@@ -2627,7 +2634,7 @@ Options: ${JSON.stringify(optionsArray)}`;
     };
 
     try {
-      localStorage.setItem(cacheKey, JSON.stringify(result));
+      storage?.setItem(cacheKey, JSON.stringify(result));
     } catch (e) {
       console.warn("Could not save to translation cache:", e);
     }

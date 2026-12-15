@@ -6,6 +6,21 @@ import {
   SKILL_CATEGORIES, CURRICULUM_SECTIONS, PROFICIENCY_LEVELS, lessonsData, getLCSLength, computeAdaptiveDiagnosedLevel, getQuestionsForBlock
 } from "./curriculumData";
 import { generateLessonContent, fetchWordOfDay, generatePracticeContent, translateTextContent, translateMCQContent } from "./geminiClient";
+import { evaluateDrawingAccuracy, cleanWord, getLCSMask } from "./evaluators";
+import {
+  BookOpen,
+  Brain,
+  Mic,
+  PenTool,
+  Trophy,
+  Globe,
+  BarChart3,
+  Target,
+  Volume2,
+  Sparkles,
+  ArrowRight,
+  CheckCircle2
+} from "lucide-react";
 import enJson from "./locales/en.json";
 import hiJson from "./locales/hi.json";
 import knJson from "./locales/kn.json";
@@ -605,44 +620,6 @@ const drawTracingGuide = (canvas, item) => {
   ctx.restore();
   // Tag canvas so ref callback knows guide is already drawn
   canvas._guideDrwn = text;
-};
-
-// Improved tracing accuracy: counts user ink coverage relative to expected strokes
-const evaluateDrawingAccuracy = (userCanvas, targetText) => {
-  if (!userCanvas || !targetText) return 0;
-
-  const userCtx = userCanvas.getContext("2d");
-  const userData = userCtx.getImageData(0, 0, userCanvas.width, userCanvas.height).data;
-
-  let userPixels = 0;
-  const totalPixels = userCanvas.width * userCanvas.height;
-
-  for (let i = 0; i < userData.length; i += 4) {
-    if (userData[i + 3] > 80) userPixels++;
-  }
-
-  // Estimate expected ink coverage based on text length
-  // A single letter needs ~3-6% of canvas inked; a longer word needs proportionally more
-  const charCount = [...targetText].length;
-  const minExpectedCoverage = Math.min(0.03 + charCount * 0.012, 0.18);
-  const maxExpectedCoverage = Math.min(0.08 + charCount * 0.025, 0.45);
-
-  const userCoverage = userPixels / totalPixels;
-
-  if (userCoverage < minExpectedCoverage * 0.25) return 0; // basically nothing drawn
-
-  // Score based on how close user coverage is to expected range
-  let score;
-  if (userCoverage >= minExpectedCoverage && userCoverage <= maxExpectedCoverage) {
-    score = 100;
-  } else if (userCoverage < minExpectedCoverage) {
-    score = Math.round((userCoverage / minExpectedCoverage) * 100);
-  } else {
-    // Over-inked — still give a good score but not perfect
-    score = Math.max(60, Math.round(100 - ((userCoverage - maxExpectedCoverage) / maxExpectedCoverage) * 40));
-  }
-
-  return Math.min(100, score);
 };
 
 const DashboardIcon = ({ className, style }) => (
@@ -1453,6 +1430,7 @@ function App() {
 
   const [activeTab, setActiveTab] = useState("login"); // "login", "register", "forgot"
   const [showLanding, setShowLanding] = useState(() => !isStandaloneApp());
+  const [heroPreviewChoice, setHeroPreviewChoice] = useState(0);
 
   const navigateToAuth = (tab = "login") => {
     setActiveTab(tab);
@@ -9088,41 +9066,6 @@ function App() {
     setIsListening(false);
   };
 
-  // String cleaning helper
-  const cleanWord = (w) => {
-    return w.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "").toLowerCase().trim();
-  };
-
-  // Helper to trace LCS alignment for word-order highlights
-  const getLCSMask = (targetWords, spokenWords) => {
-    const m = targetWords.length;
-    const n = spokenWords.length;
-    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-    for (let i = 1; i <= m; i++) {
-      for (let j = 1; j <= n; j++) {
-        if (targetWords[i - 1] === spokenWords[j - 1]) {
-          dp[i][j] = dp[i - 1][j - 1] + 1;
-        } else {
-          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
-        }
-      }
-    }
-    const mask = new Array(m).fill(false);
-    let i = m, j = n;
-    while (i > 0 && j > 0) {
-      if (targetWords[i - 1] === spokenWords[j - 1]) {
-        mask[i - 1] = true;
-        i--;
-        j--;
-      } else if (dp[i - 1][j] >= dp[i][j - 1]) {
-        i--;
-      } else {
-        j--;
-      }
-    }
-    return mask;
-  };
-
   const evaluateSpeechText = (transcript, targetText) => {
     const targetWords = targetText.split(/\s+/).filter(Boolean);
     const cleanedTargetWords = targetWords.map(cleanWord);
@@ -15685,13 +15628,99 @@ function App() {
   }
   // LISA LANDING PAGE (Unauthenticated)
   if (showLanding) {
+    const lettersMap = {
+      English: ["A", "B", "C", "D"],
+      Hindi: ["क", "ख", "ग", "घ"],
+      Kannada: ["ಕ", "ಖ", "ಗ", "ಘ"],
+      Telugu: ["క", "ఖ", "గ", "ఘ"],
+      Tamil: ["க", "ங", "ச", "ஞ"]
+    };
+    const betterQuestionMap = {
+      English: "Which of these is the letter 'A'?",
+      Hindi: "इनमें से कौन सा अक्षर 'क' है?",
+      Kannada: "ಇವುಗಳಲ್ಲಿ 'ಕ' ಅಕ್ಷರ ಯಾವುದು?",
+      Telugu: "వీటిలో 'క' అక్షరం ఏది?",
+      Tamil: "இவற்றில் 'க' எழுத்து எது?"
+    };
+    const previewLetters = lettersMap[selectedLanguage] || lettersMap["English"];
+    const previewQuestion = betterQuestionMap[selectedLanguage] || betterQuestionMap["English"];
+    const isCorrectPreview = heroPreviewChoice === 0;
+    const quickLangs = [
+      { key: "English", label: "English" },
+      { key: "Hindi", label: "हिन्दी" },
+      { key: "Kannada", label: "ಕನ್ನಡ" },
+      { key: "Telugu", label: "తెలుగు" },
+      { key: "Tamil", label: "தமிழ்" }
+    ];
+
+    const featureItems = [
+      { icon: Brain, tone: "blue", title: t("feat1Title"), desc: t("feat1Desc") },
+      { icon: Mic, tone: "purple", title: t("feat2Title"), desc: t("feat2Desc") },
+      { icon: PenTool, tone: "orange", title: t("feat3Title"), desc: t("feat3Desc") },
+      { icon: Trophy, tone: "green", title: t("feat4Title"), desc: t("feat4Desc") },
+      { icon: Globe, tone: "red", title: t("feat5Title"), desc: t("feat5Desc") },
+      { icon: BarChart3, tone: "teal", title: t("feat6Title"), desc: t("feat6Desc") }
+    ];
+
+    const showcaseItems = [
+      {
+        step: "01",
+        img: "/mascot/mascot_reading.png",
+        alt: "Interactive reading and storytelling mascot illustration",
+        eyebrow: t("freeAccessibleTag"),
+        title: t("showcase1Title"),
+        desc: t("showcase1Desc"),
+        reverse: false
+      },
+      {
+        step: "02",
+        img: "/mascot/mascot_path.png",
+        alt: "Personalized adaptive learning path mascot illustration",
+        eyebrow: t("aiEngineTag"),
+        title: t("showcase2Title"),
+        desc: t("showcase2Desc"),
+        reverse: true
+      },
+      {
+        step: "03",
+        img: "/mascot/mascot_speech.png",
+        alt: "Voice recognition and speech practice mascot illustration",
+        eyebrow: t("speechHandwritingTag"),
+        title: t("showcase3Title"),
+        desc: t("showcase3Desc"),
+        reverse: false
+      },
+      {
+        step: "04",
+        img: "/mascot/mascot_writing.png",
+        alt: "Guided canvas handwriting mascot illustration",
+        eyebrow: t("smartCanvasTag"),
+        title: t("showcase4Title"),
+        desc: t("showcase4Desc"),
+        reverse: true
+      },
+      {
+        step: "05",
+        img: "/mascot/mascot_analytics.png",
+        alt: "Analytics and mastery insights mascot illustration",
+        eyebrow: t("progressTrackingTag"),
+        title: t("showcase5Title"),
+        desc: t("showcase5Desc"),
+        reverse: false
+      }
+    ];
+
     return (
       <div className="lp-root">
+        <a href="#lp-main" className="lp-skip-link">
+          Skip to main content
+        </a>
+
         {/* Navbar */}
         <header className="lp-nav">
           <div className="lp-nav-inner">
-            <div className="lp-brand">
-              <div className="lp-brand-mark">L</div>
+            <a href="#lp-main" className="lp-brand">
+              <img src="/icon.png" alt="" width="40" height="40" className="lp-brand-logo" />
               <div className="lp-brand-text">
                 <span className="lp-brand-name">LISA</span>
                 <span className="lp-brand-sub">
@@ -15699,11 +15728,17 @@ function App() {
                   <span className="lp-brand-sub-short">Literacy AI</span>
                 </span>
               </div>
-            </div>
+            </a>
+
+            <nav className="lp-nav-links" aria-label="Primary">
+              <a href="#lp-features" className="lp-nav-link">{t("whyLisa")}</a>
+              <a href="#lp-showcase" className="lp-nav-link">{t("aiEngineTag")}</a>
+            </nav>
+
             <div className="lp-nav-right">
               <button
                 type="button"
-                className="lp-btn lp-btn-ghost"
+                className="lp-btn lp-btn-ghost lp-nav-login"
                 onClick={() => navigateToAuth("login")}
               >
                 {t("login")}
@@ -15721,222 +15756,286 @@ function App() {
           </div>
         </header>
 
-        {/* Hero */}
-        <section className="lp-hero">
-          <div className="lp-hero-glow" />
-          <div className="lp-hero-inner">
-            <div className="lp-hero-text">
-              <p className="lp-eyebrow">{t("aiPoweredPlatform")}</p>
-              <h1 className="lp-hero-h1">
-                {t("learnToReadWrite")}<br />
-                <span className="lp-hero-gradient">{t("inYourLanguage")}</span>
-              </h1>
-              <p className="lp-hero-desc">{t("heroCopy")}</p>
-              <div className="lp-hero-actions">
-                <button
-                  type="button"
-                  className="lp-btn lp-btn-accent lp-btn-lg"
-                  onClick={() => navigateToAuth("register")}
+        <main id="lp-main" tabIndex={-1} className="lp-main">
+          {/* Hero */}
+          <section className="lp-hero" aria-labelledby="lp-hero-title">
+            <div className="lp-hero-inner">
+              <div className="lp-hero-text">
+                <p className="lp-eyebrow">
+                  <Sparkles size={15} strokeWidth={2} aria-hidden="true" />
+                  <span>{t("aiPoweredPlatform")}</span>
+                </p>
+                <h1 id="lp-hero-title" className="lp-hero-h1">
+                  {t("learnToReadWrite")}{" "}
+                  <span className="lp-hero-gradient">{t("inYourLanguage")}</span>
+                </h1>
+                <p className="lp-hero-desc">{t("heroCopy")}</p>
+
+                <div className="lp-hero-actions">
+                  <button
+                    type="button"
+                    className="lp-btn lp-btn-accent lp-btn-lg"
+                    onClick={() => navigateToAuth("register")}
+                  >
+                    <span>{t("startForFree")}</span>
+                    <ArrowRight size={18} strokeWidth={2.2} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="lp-btn lp-btn-outline lp-btn-lg"
+                    onClick={() => navigateToAuth("login")}
+                  >
+                    {t("signIn")}
+                  </button>
+                </div>
+
+                <div className="lp-trust-row" aria-label="Platform highlights">
+                  <span className="lp-trust-chip">{t("freeForever")}</span>
+                  <span className="lp-trust-chip">{t("fiveLanguages")}</span>
+                  <span className="lp-trust-chip">{t("noDownloads")}</span>
+                </div>
+
+                <div className="lp-lang-switcher" role="group" aria-label="Preview language scripts">
+                  {quickLangs.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className={`lp-lang-pill ${(selectedLanguage || "English") === item.key ? "is-active" : ""}`}
+                      onClick={() => {
+                        handleLanguageSelect(item.key);
+                        setHeroPreviewChoice(0);
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="lp-hero-visual">
+                <div className="lp-hero-card-wrap">
+                  <div className="lp-preview-card">
+                    <div className="lp-preview-header">
+                      <div className="lp-preview-header-left">
+                        <span className="lp-preview-badge-icon" aria-hidden="true">
+                          <BookOpen size={15} strokeWidth={2} />
+                        </span>
+                        <span className="lp-preview-title">{t("lisaLesson")}</span>
+                      </div>
+                      <span className="lp-preview-xp">{t("lisaLessonXP")}</span>
+                    </div>
+
+                    <div className="lp-preview-stage">
+                      <img
+                        src="/mascot/mascot_interactive.png"
+                        alt="LISA interactive learning mascot"
+                        width="160"
+                        height="160"
+                        className="lp-preview-mascot"
+                      />
+                    </div>
+
+                    <div className="lp-preview-prompt-row">
+                      <p className="lp-preview-prompt">{previewQuestion}</p>
+                      <button
+                        type="button"
+                        className="lp-preview-audio-btn"
+                        onClick={() => speakText(previewLetters[0])}
+                        aria-label={`Listen to ${previewLetters[0]}`}
+                        title="Listen"
+                      >
+                        <Volume2 size={16} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="lp-preview-choices" role="group" aria-label="Interactive lesson preview choices">
+                      {previewLetters.map((char, index) => {
+                        const isSelected = heroPreviewChoice === index;
+                        const isCorrect = isSelected && index === 0;
+                        return (
+                          <button
+                            key={`${selectedLanguage}_${char}`}
+                            type="button"
+                            aria-pressed={isSelected}
+                            className={`lp-choice ${isSelected ? (isCorrect ? "lp-choice-active" : "lp-choice-try") : ""}`}
+                            onClick={() => setHeroPreviewChoice(index)}
+                          >
+                            {char}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className={`lp-preview-feedback ${isCorrectPreview ? "is-correct" : "is-hint"}`} aria-live="polite">
+                      <CheckCircle2 size={15} strokeWidth={2.2} aria-hidden="true" />
+                      <span>
+                        {isCorrectPreview
+                          ? `'${previewLetters[0]}' — ${t("correct") || "Correct"}`
+                          : `Tap '${previewLetters[0]}' to match`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="lp-hero-meta-strip">
+                    <div className="lp-hero-meta-item">
+                      <span className="lp-hero-meta-icon" aria-hidden="true">
+                        <Target size={16} strokeWidth={2} />
+                      </span>
+                      <div>
+                        <strong>{t("adaptiveAiTitle")}</strong>
+                        <p>{t("learnsWithYou")}</p>
+                      </div>
+                    </div>
+                    <div className="lp-hero-meta-item">
+                      <span className="lp-hero-meta-icon" aria-hidden="true">
+                        <Mic size={16} strokeWidth={2} />
+                      </span>
+                      <div>
+                        <strong>{t("speechPracticeTitle")}</strong>
+                        <p>{t("realtimeFeedbackTitle")}</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Feature cards */}
+          <section id="lp-features" className="lp-features" aria-labelledby="lp-features-title">
+            <div className="lp-features-inner">
+              <div className="lp-section-header">
+                <p className="lp-section-label">{t("whyLisa")}</p>
+                <h2 id="lp-features-title" className="lp-section-h2">{t("everythingYouNeed")}</h2>
+              </div>
+
+              <div className="lp-cards-grid">
+                {featureItems.map((feat, idx) => {
+                  const IconComp = feat.icon;
+                  return (
+                    <article key={idx} className="lp-feat-card">
+                      <div className={`lp-feat-icon lp-icon-${feat.tone}`} aria-hidden="true">
+                        <IconComp size={22} strokeWidth={1.9} />
+                      </div>
+                      <h3>{feat.title}</h3>
+                      <p>{feat.desc}</p>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Showcase Walkthrough */}
+          <section id="lp-showcase" className="lp-showcase" aria-labelledby="lp-showcase-title">
+            <div className="lp-showcase-inner">
+              <div className="lp-section-header lp-showcase-header">
+                <p className="lp-section-label">{t("aiEngineTag")}</p>
+                <h2 id="lp-showcase-title" className="lp-section-h2">{t("showcase2Title")}</h2>
+              </div>
+
+              {showcaseItems.map((item) => (
+                <div
+                  key={item.step}
+                  className={`lp-showcase-row ${item.reverse ? "lp-showcase-row-rev" : ""}`}
                 >
-                  {t("startForFree")}
-                </button>
+                  <div className="lp-showcase-img">
+                    <div className="lp-showcase-stage">
+                      <img
+                        src={item.img}
+                        alt={item.alt}
+                        width="400"
+                        height="300"
+                        loading="lazy"
+                      />
+                    </div>
+                  </div>
+                  <div className="lp-showcase-text">
+                    <div className="lp-showcase-eyebrow-row">
+                      <span className="lp-step-num">{item.step}</span>
+                      <p className="lp-eyebrow">{item.eyebrow}</p>
+                    </div>
+                    <h3>{item.title}</h3>
+                    <p>{item.desc}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* CTA Banner */}
+          <section className="lp-cta-banner" aria-labelledby="lp-cta-title">
+            <div className="lp-cta-inner">
+              <div className="lp-cta-copy">
+                <p className="lp-cta-eyebrow">{t("freeAccessibleTag")}</p>
+                <h2 id="lp-cta-title">{t("readyToStart")}</h2>
+                <p>{t("readyToStartDesc")}</p>
+                <div className="lp-cta-actions">
+                  <button
+                    type="button"
+                    className="lp-btn lp-btn-white lp-btn-lg"
+                    onClick={() => navigateToAuth("register")}
+                  >
+                    <span>{t("createFreeAccount")}</span>
+                    <ArrowRight size={18} strokeWidth={2.2} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="lp-btn lp-btn-outline-white lp-btn-lg"
+                    onClick={() => navigateToAuth("login")}
+                  >
+                    {t("signIn")}
+                  </button>
+                </div>
+              </div>
+              <div className="lp-cta-visual">
+                <img
+                  src="/mascot/mascot_rocket.png"
+                  alt=""
+                  width="200"
+                  height="200"
+                  loading="lazy"
+                  className="lp-cta-mascot"
+                />
+              </div>
+            </div>
+          </section>
+        </main>
+
+        {/* Footer */}
+        <footer className="lp-footer">
+          <div className="lp-footer-inner">
+            <div className="lp-footer-brand">
+              <img src="/icon.png" alt="" width="34" height="34" className="lp-brand-logo lp-brand-logo-sm" />
+              <div>
+                <div className="lp-brand-name lp-footer-name">LISA</div>
+                <p className="lp-footer-tagline">Literacy Intelligence Support Assistant</p>
+              </div>
+            </div>
+
+            <div className="lp-footer-langs" aria-label="Supported languages">
+              {quickLangs.map((item) => (
                 <button
+                  key={`footer_${item.key}`}
                   type="button"
-                  className="lp-btn lp-btn-outline lp-btn-lg"
-                  onClick={() => navigateToAuth("login")}
+                  className="lp-footer-lang-btn"
+                  onClick={() => handleLanguageSelect(item.key)}
                 >
-                  {t("signIn")}
+                  {item.label}
                 </button>
-              </div>
-              <div className="lp-trust-row">
-                <span className="lp-trust-chip">{t("freeForever")}</span>
-                <span className="lp-trust-chip">{t("fiveLanguages")}</span>
-                <span className="lp-trust-chip">{t("noDownloads")}</span>
-              </div>
+              ))}
             </div>
-            <div className="lp-hero-visual">
-              <div className="lp-hero-card-wrap">
-                <div className="lp-preview-card">
-                  <div className="lp-preview-header">
-                    <span className="lp-preview-dot lp-dot-red" />
-                    <span className="lp-preview-dot lp-dot-yellow" />
-                    <span className="lp-preview-dot lp-dot-green" />
-                    <span className="lp-preview-title">{t("lisaLesson")}</span>
-                  </div>
-                  <img src="/mascot/mascot_interactive.png" alt="LISA mascot" className="lp-preview-mascot" />
-                  {(() => {
-                    const lettersMap = {
-                      English: ["A", "B", "C", "D"],
-                      Hindi: ["क", "ख", "ग", "घ"],
-                      Kannada: ["ಕ", "ಖ", "ಗ", "ಘ"],
-                      Telugu: ["క", "ఖ", "గ", "ఘ"],
-                      Tamil: ["க", "ங", "ச", "ஞ"]
-                    };
-                    const betterQuestionMap = {
-                      English: "Which of these is the letter 'A'?",
-                      Hindi: "इनमें से कौन सा अक्षर 'क' है?",
-                      Kannada: "ಇವುಗಳಲ್ಲಿ 'ಕ' ಅಕ್ಷರ ಯಾವುದು?",
-                      Telugu: "వీటిలో 'క' అక్షరం ఏది?",
-                      Tamil: "இவற்றில் 'க' எழுத்து எது?"
-                    };
-                    const letters = lettersMap[selectedLanguage] || lettersMap["English"];
-                    const question = betterQuestionMap[selectedLanguage] || betterQuestionMap["English"];
-                    return (
-                      <>
-                        <div className="lp-preview-prompt">
-                          {question}
-                        </div>
-                        <div className="lp-preview-choices">
-                          {letters.map((char, index) => (
-                            <span key={index} className={`lp-choice ${index === 0 ? "lp-choice-active" : ""}`}>
-                              {char}
-                            </span>
-                          ))}
-                        </div>
-                      </>
-                    );
-                  })()}
-                  <div className="lp-preview-xp">{t("lisaLessonXP")}</div>
-                </div>
-                <div className="lp-hero-badge lp-hbadge-1">
-                  <span>🎯</span>
-                  <div>
-                    <strong>{t("adaptiveAiTitle")}</strong>
-                    <p>{t("learnsWithYou")}</p>
-                  </div>
-                </div>
-                <div className="lp-hero-badge lp-hbadge-2">
-                  <span>🗣️</span>
-                  <div>
-                    <strong>{t("speechPracticeTitle")}</strong>
-                    <p>{t("realtimeFeedbackTitle")}</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
 
-
-        {/* Feature cards */}
-        <section className="lp-features">
-          <div className="lp-features-inner">
-            <div className="lp-section-label">{t("whyLisa")}</div>
-            <h2 className="lp-section-h2">{t("everythingYouNeed")}</h2>
-            <div className="lp-cards-grid">
-              <div className="lp-feat-card">
-                <div className="lp-feat-icon lp-icon-blue">🧠</div>
-                <h3>{t("feat1Title")}</h3>
-                <p>{t("feat1Desc")}</p>
-              </div>
-              <div className="lp-feat-card">
-                <div className="lp-feat-icon lp-icon-purple">🗣️</div>
-                <h3>{t("feat2Title")}</h3>
-                <p>{t("feat2Desc")}</p>
-              </div>
-              <div className="lp-feat-card">
-                <div className="lp-feat-icon lp-icon-orange">✍️</div>
-                <h3>{t("feat3Title")}</h3>
-                <p>{t("feat3Desc")}</p>
-              </div>
-              <div className="lp-feat-card">
-                <div className="lp-feat-icon lp-icon-green">🏆</div>
-                <h3>{t("feat4Title")}</h3>
-                <p>{t("feat4Desc")}</p>
-              </div>
-              <div className="lp-feat-card">
-                <div className="lp-feat-icon lp-icon-red">🌐</div>
-                <h3>{t("feat5Title")}</h3>
-                <p>{t("feat5Desc")}</p>
-              </div>
-              <div className="lp-feat-card">
-                <div className="lp-feat-icon lp-icon-teal">📊</div>
-                <h3>{t("feat6Title")}</h3>
-                <p>{t("feat6Desc")}</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="lp-showcase">
-          <div className="lp-showcase-inner">
-            <div className="lp-showcase-row">
-              <div className="lp-showcase-img">
-                <img src="/mascot/mascot_reading.png" alt="Interactive Reading & Storytelling" />
-              </div>
-              <div className="lp-showcase-text">
-                <p className="lp-eyebrow">{t("freeAccessibleTag")}</p>
-                <h2>{t("showcase1Title")}</h2>
-                <p>{t("showcase1Desc")}</p>
-              </div>
-            </div>
-            <div className="lp-showcase-row lp-showcase-row-rev">
-              <div className="lp-showcase-img">
-                <img src="/mascot/mascot_path.png" alt="Personalized Learning Path" />
-              </div>
-              <div className="lp-showcase-text">
-                <p className="lp-eyebrow">{t("aiEngineTag")}</p>
-                <h2>{t("showcase2Title")}</h2>
-                <p>{t("showcase2Desc")}</p>
-              </div>
-            </div>
-            <div className="lp-showcase-row">
-              <div className="lp-showcase-img">
-                <img src="/mascot/mascot_speech.png" alt="Voice Recognition & Speech Practice" />
-              </div>
-              <div className="lp-showcase-text">
-                <p className="lp-eyebrow">{t("speechHandwritingTag")}</p>
-                <h2>{t("showcase3Title")}</h2>
-                <p>{t("showcase3Desc")}</p>
-              </div>
-            </div>
-            <div className="lp-showcase-row lp-showcase-row-rev">
-              <div className="lp-showcase-img">
-                <img src="/mascot/mascot_writing.png" alt="Guided Canvas Writing" />
-              </div>
-              <div className="lp-showcase-text">
-                <p className="lp-eyebrow">{t("smartCanvasTag")}</p>
-                <h2>{t("showcase4Title")}</h2>
-                <p>{t("showcase4Desc")}</p>
-              </div>
-            </div>
-            <div className="lp-showcase-row">
-              <div className="lp-showcase-img">
-                <img src="/mascot/mascot_analytics.png" alt="Analytics & Deep Insights" />
-              </div>
-              <div className="lp-showcase-text">
-                <p className="lp-eyebrow">{t("progressTrackingTag")}</p>
-                <h2>{t("showcase5Title")}</h2>
-                <p>{t("showcase5Desc")}</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* CTA Banner */}
-        <section className="lp-cta-banner">
-          <div className="lp-cta-inner">
-            <h2>{t("readyToStart")}</h2>
-            <p>{t("readyToStartDesc")}</p>
-            <div className="lp-cta-actions">
-              <button
-                type="button"
-                className="lp-btn lp-btn-white lp-btn-lg"
-                onClick={() => navigateToAuth("register")}
-              >
-                {t("createFreeAccount")}
-              </button>
-              <button
-                type="button"
-                className="lp-btn lp-btn-outline-white lp-btn-lg"
-                onClick={() => navigateToAuth("login")}
-              >
+            <div className="lp-footer-actions">
+              <button type="button" className="lp-footer-link" onClick={() => navigateToAuth("login")}>
                 {t("signIn")}
               </button>
+              <button type="button" className="lp-footer-link lp-footer-link-accent" onClick={() => navigateToAuth("register")}>
+                {t("createFreeAccount")}
+              </button>
             </div>
           </div>
-        </section>
-
+        </footer>
 
         {/* Language Modal */}
         {!selectedLanguage && (
