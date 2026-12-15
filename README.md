@@ -6,21 +6,14 @@
 [![AI Powered](https://img.shields.io/badge/AI-Powered-orange.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-> **Live Demo**: [lisa-gray.vercel.app](https://lisa-gray.vercel.app/)
 
----
+## Previews
 
-## 📸 System Previews
+![Assessment Questions](/1.png)
+![User Dashboard](/2.png)
+![Learn Page](/3.png)
+![Practice Question](/4.png)
 
-![Login Page](/Preview%20Images/Login%20Page.png)
-![Assessment Questions](/Preview%20Images/Assesement%20Questions.png)
-![User Dashboard](/Preview%20Images/User%20Dashboard.png)
-![Learn Page](/Preview%20Images/Learn%20Page.png)
-![Practice Question](/Preview%20Images/Practice%20Question.png)
-![Lesson Question](/Preview%20Images/Lesson%20Question.png)
-![Profile Page](/Preview%20Images/Profile%20Page.png)
-![Admin Dashboard](/Preview%20Images/Admin%20Dashboard.png)
-![Mobile Screen](/Preview%20Images/Mobile%20Screen.png)
 
 ---
 
